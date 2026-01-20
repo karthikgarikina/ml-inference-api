@@ -1,0 +1,14 @@
+CREATE DATABASE IF NOT EXISTS inference_db;
+
+USE inference_db;
+
+CREATE TABLE IF NOT EXISTS inference_results (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    task_id VARCHAR(64) UNIQUE,
+    input_type VARCHAR(10),
+    input_data TEXT,
+    status VARCHAR(20),
+    result JSON,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
