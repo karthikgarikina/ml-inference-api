@@ -1,4 +1,5 @@
 import uuid
+import json
 from flask import Flask, request, jsonify
 from app.db import get_db
 from app.rate_limiter import rate_limit
@@ -6,8 +7,7 @@ from app.tasks import perform_ml_inference
 
 app = Flask(__name__)
 
-from app.routes.status import status_bp
-app.register_blueprint(status_bp)
+# can also add blueprints like app.register_blueprint(route) but i choose all in this one file 
 
 
 @app.route("/health")
@@ -26,6 +26,7 @@ def inference():
         return jsonify({"error": "Invalid input"}), 400
 
     task_id = str(uuid.uuid4())
+    payload = data
     input_type = "text" if "text" in data else "image"
 
     db = get_db()
@@ -39,17 +40,20 @@ def inference():
     cursor.close()
     db.close()
 
-    perform_ml_inference.delay(task_id, data)
+    perform_ml_inference.apply_async(
+        args=[task_id, payload],
+        task_id=task_id
+    )
 
     return jsonify({"task_id": task_id}), 202
 
 @app.route("/api/v1/status/<task_id>", methods=["GET"])
-def status(task_id):
+def get_task_status(task_id):
     db = get_db()
     cursor = db.cursor(dictionary=True)
 
     cursor.execute(
-        "SELECT task_id, status, result FROM inference_results WHERE task_id=%s",
+        "SELECT status, result FROM inference_results WHERE task_id=%s",
         (task_id,)
     )
     row = cursor.fetchone()
@@ -58,9 +62,17 @@ def status(task_id):
     db.close()
 
     if not row:
-        return jsonify({"error": "Not found"}), 404
+        return jsonify({"error": "Task not found"}), 404
 
-    return jsonify(row), 200
+    result = row["result"]
+    if result is not None:
+        result = json.loads(result)
+
+    return jsonify({
+        "task_id": task_id,
+        "status": row["status"],
+        "result": result
+    })
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=8000)

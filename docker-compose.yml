@@ -17,7 +17,7 @@ services:
 
   worker:
     build: .
-    command: celery -A config.celery_app.celery_app worker --loglevel=info
+    command: celery -A app.tasks worker --loglevel=info --pool=solo --concurrency=1
     env_file:
       - .env.example
     environment:
