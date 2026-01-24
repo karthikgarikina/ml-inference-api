@@ -4,6 +4,7 @@ on:
   push:
     branches: [ "main" ]
   pull_request:
+    branches: [ "main" ]
 
 jobs:
   test:
@@ -18,7 +19,7 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-cmd="mysqladmin ping -h localhost -proot"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=5
@@ -28,8 +29,17 @@ jobs:
         ports:
           - 6379:6379
 
+    env:
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: root
+      MYSQL_DB: inference_db
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+
     steps:
-      - name: Checkout repo
+      - name: Checkout code
         uses: actions/checkout@v4
 
       - name: Set up Python
@@ -39,13 +49,14 @@ jobs:
 
       - name: Install dependencies
         run: |
+          pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Wait for MySQL
         run: |
-          for i in {1..30}; do
+          for i in {1..20}; do
             mysql -h 127.0.0.1 -uroot -proot -e "SELECT 1" && break
-            sleep 2
+            sleep 3
           done
 
       - name: Create DB schema
@@ -53,32 +64,17 @@ jobs:
           mysql -h 127.0.0.1 -uroot -proot inference_db <<EOF
           CREATE TABLE IF NOT EXISTS inference_results (
             task_id VARCHAR(255) PRIMARY KEY,
+            input_type VARCHAR(50),
+            input_text TEXT,
             status VARCHAR(50),
             result JSON
           );
           EOF
 
       - name: Start API (background)
-        env:
-          DISABLE_RATE_LIMIT: "true"
-          MYSQL_HOST: 127.0.0.1
-          MYSQL_PORT: 3306
-          MYSQL_USER: root
-          MYSQL_PASSWORD: root
-          MYSQL_DB: inference_db
-          REDIS_HOST: 127.0.0.1
-          REDIS_PORT: 6379
         run: |
-          python app/main.py &
+          nohup python app/main.py > api.log 2>&1 &
+          sleep 5
 
       - name: Run tests
-        env:
-          DISABLE_RATE_LIMIT: "true"
-          MYSQL_HOST: 127.0.0.1
-          MYSQL_PORT: 3306
-          MYSQL_USER: root
-          MYSQL_PASSWORD: root
-          MYSQL_DB: inference_db
-          REDIS_HOST: 127.0.0.1
-          REDIS_PORT: 6379
         run: pytest
