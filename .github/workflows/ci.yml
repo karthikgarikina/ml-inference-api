@@ -1,49 +1,84 @@
-name: CI Pipeline
+name: CI
 
 on:
   push:
     branches: [ "main" ]
   pull_request:
-    branches: [ "main" ]
 
 jobs:
   test:
     runs-on: ubuntu-latest
 
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: inference_db
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+
     steps:
-      - name: Checkout code
+      - name: Checkout repo
         uses: actions/checkout@v4
 
-      # 🔑 Free disk space FIRST
-      - name: Free disk space
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install dependencies
         run: |
-          sudo rm -rf /usr/share/dotnet
-          sudo rm -rf /opt/ghc
-          sudo rm -rf /usr/local/share/boost
-          sudo docker system prune -af
+          pip install -r requirements.txt
 
-      - name: Set up Docker
-        uses: docker/setup-buildx-action@v3
-
-      # 🚀 Build WITHOUT exporting image
-      - name: Build services (no export)
+      - name: Wait for MySQL
         run: |
-          DOCKER_BUILDKIT=1 docker compose build --progress=plain
+          for i in {1..30}; do
+            mysql -h 127.0.0.1 -uroot -proot -e "SELECT 1" && break
+            sleep 2
+          done
 
-      - name: Start services
-        run: docker compose up -d
+      - name: Create DB schema
+        run: |
+          mysql -h 127.0.0.1 -uroot -proot inference_db <<EOF
+          CREATE TABLE IF NOT EXISTS inference_results (
+            task_id VARCHAR(255) PRIMARY KEY,
+            status VARCHAR(50),
+            result JSON
+          );
+          EOF
 
-      - name: Wait for services
-        run: sleep 30
+      - name: Start API (background)
+        env:
+          DISABLE_RATE_LIMIT: "true"
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: 3306
+          MYSQL_USER: root
+          MYSQL_PASSWORD: root
+          MYSQL_DB: inference_db
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: 6379
+        run: |
+          python app/main.py &
 
-      # ✅ Run tests where dependencies already exist
       - name: Run tests
-        run: docker compose exec -T api pytest
-
-      - name: Logs on failure
-        if: failure()
-        run: docker compose logs
-
-      - name: Cleanup
-        if: always()
-        run: docker compose down -v
+        env:
+          DISABLE_RATE_LIMIT: "true"
+          MYSQL_HOST: 127.0.0.1
+          MYSQL_PORT: 3306
+          MYSQL_USER: root
+          MYSQL_PASSWORD: root
+          MYSQL_DB: inference_db
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: 6379
+        run: pytest
