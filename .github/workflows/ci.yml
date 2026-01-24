@@ -19,7 +19,7 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --health-cmd="mysqladmin ping -h localhost -proot"
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=5
@@ -49,32 +49,29 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install --upgrade pip
+          python -m pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Wait for MySQL
         run: |
-          for i in {1..20}; do
+          for i in {1..30}; do
             mysql -h 127.0.0.1 -uroot -proot -e "SELECT 1" && break
-            sleep 3
+            sleep 2
           done
 
-      - name: Create DB schema
+      - name: Create database schema
         run: |
           mysql -h 127.0.0.1 -uroot -proot inference_db <<EOF
           CREATE TABLE IF NOT EXISTS inference_results (
             task_id VARCHAR(255) PRIMARY KEY,
             input_type VARCHAR(50),
             input_text TEXT,
+            input_data JSON,
             status VARCHAR(50),
-            result JSON
+            result JSON,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
           );
           EOF
-
-      - name: Start API (background)
-        run: |
-          nohup python app/main.py > api.log 2>&1 &
-          sleep 5
 
       - name: Run tests
         run: pytest
